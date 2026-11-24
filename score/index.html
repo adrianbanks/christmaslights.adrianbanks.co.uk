@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/svg+xml" href="christmas-lights.svg">
+<title>Christmas Lights</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "PT Sans", Arial, Helvetica, sans-serif; font-size: 16px; color: whitesmoke; background: #0b0b14; min-height: 100vh; }
+    .content { max-width: 700px; margin: 0 auto; padding: 24px 16px; }
+    h1 { font-size: 2em; margin-bottom: 8px; }
+    h2 { margin: 20px 0 10px; }
+    a { color: #ffd764; }
+    button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 10px 16px; color: white; background: #2a6fdb; }
+    button:disabled { opacity: .4; cursor: not-allowed; }
+    button.green { background: #1f9d4a; }
+    button.red { background: #c93434; }
+    button.grey { background: #555; }
+    input[type=text] { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #555; background: #1a1a2a; color: white; width: 100%; margin-bottom: 8px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .card { background: #1a1a2a; border: 1px solid #333; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .card.out { opacity: .55; }
+    .name { font-size: 1.3em; font-weight: bold; flex: 1; }
+    .score { font-size: 2.4em; font-weight: bold; color: #ffd764; min-width: 60px; text-align: right; }
+    .meta { color: #aaa; margin: 6px 0 10px; }
+    .badge { color: #ff7b7b; font-weight: bold; }
+    .leader { border-color: #ffd764; }
+    #setup .row { margin-top: 8px; }
+    .name { min-width: 0; overflow-wrap: anywhere; }
+    @media (max-width: 480px) {
+        .content { padding: 16px 10px; }
+        .card .row button { flex: 1 1 100%; padding: 14px 16px; }
+        .score { font-size: 2em; }
+    }
+</style>
+</head>
+<body>
+<div class="content">
+    <h1>🎄 Christmas Lights</h1>
+    <p><a href="../">Rules</a></p>
+
+    <div id="setup" hidden>
+        <h2>Who's playing?</h2>
+        <div id="nameInputs"></div>
+        <div class="row">
+            <button class="grey" id="addPlayer">+ Add player</button>
+            <button class="green" id="start">Start game</button>
+        </div>
+    </div>
+
+    <div id="game" hidden>
+        <div class="row">
+            <h2 style="flex:1">Round <span id="roundNum"></span></h2>
+            <button class="grey" id="undo">Undo</button>
+            <button class="green" id="newRound">New round</button>
+        </div>
+        <div id="players"></div>
+        <div class="row" style="margin-top:20px">
+            <button class="grey" id="editPlayers">Change players</button>
+            <button class="red" id="resetAll">Reset everything</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const KEY = 'christmasLightsScore';
+const MAX_PENALTIES = 2;
+let state = load();
+
+function load() {
+    try {
+        const s = JSON.parse(localStorage.getItem(KEY));
+        if (s && Array.isArray(s.players)) return s;
+    } catch (e) {}
+    return { players: [], round: 1, history: [] };
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+function snapshot() {
+    state.history.push(JSON.stringify({ players: state.players, round: state.round }));
+    if (state.history.length > 100) state.history.shift();
+}
+const $ = id => document.getElementById(id);
+
+function addNameInput(value = '') {
+    const i = document.createElement('input');
+    i.type = 'text';
+    i.placeholder = 'Player name';
+    i.maxLength = 30;
+    i.value = value;
+    $('nameInputs').appendChild(i);
+}
+
+function showSetup(existing) {
+    $('game').hidden = true;
+    $('setup').hidden = false;
+    $('nameInputs').innerHTML = '';
+    const names = existing ? state.players.map(p => p.name) : ['', ''];
+    names.forEach(addNameInput);
+}
+
+$('addPlayer').onclick = () => addNameInput();
+$('start').onclick = () => {
+    const names = [...$('nameInputs').children].map(i => i.value.trim()).filter(Boolean);
+    if (names.length < 1) { alert('Enter at least one player name.'); return; }
+    const old = new Map(state.players.map(p => [p.name, p]));
+    state.players = names.map(n => old.get(n) || { name: n, round: 0, total: 0, penalties: 0 });
+    state.history = [];
+    save();
+    render();
+};
+
+function change(i, fn) {
+    snapshot();
+    fn(state.players[i]);
+    save();
+    render();
+}
+
+function render() {
+    if (!state.players.length) { showSetup(false); return; }
+    $('setup').hidden = true;
+    $('game').hidden = false;
+    $('roundNum').textContent = state.round;
+    $('undo').disabled = !state.history.length;
+
+    const best = Math.max(...state.players.filter(p => p.penalties < MAX_PENALTIES).map(p => p.round), 1);
+    const list = $('players');
+    list.innerHTML = '';
+    state.players.forEach((p, i) => {
+        const out = p.penalties >= MAX_PENALTIES;
+        const card = document.createElement('div');
+        card.className = 'card' + (out ? ' out' : '') + (!out && p.round === best ? ' leader' : '');
+        card.innerHTML = `
+            <div class="row"><div class="name"></div><div class="score">${p.round}</div></div>
+            <div class="meta">Overall: ${p.total + p.round} &middot; Penalties this round: ${p.penalties}/${MAX_PENALTIES}
+                ${out ? ' <span class="badge">DISQUALIFIED</span>' : ''}</div>
+            <div class="row">
+                <button class="green" data-a="add" ${out ? 'disabled' : ''}>+1 Christmas lights!</button>
+                <button class="red" data-a="pen" ${out ? 'disabled' : ''}>Penalty (claim voided)</button>
+            </div>`;
+        card.querySelector('.name').textContent = p.name;
+        card.querySelector('[data-a=add]').onclick = () => change(i, q => q.round++);
+        card.querySelector('[data-a=pen]').onclick = () => change(i, q => {
+            q.penalties++;
+            q.round = Math.max(0, q.round - 1);
+        });
+        list.appendChild(card);
+    });
+}
+
+$('undo').onclick = () => {
+    const prev = state.history.pop();
+    if (!prev) return;
+    const s = JSON.parse(prev);
+    state.players = s.players;
+    state.round = s.round;
+    save();
+    render();
+};
+
+$('newRound').onclick = () => {
+    if (!confirm('End round ' + state.round + ' and start a new one? Round scores are added to overall totals.')) return;
+    snapshot();
+    state.players.forEach(p => { p.total += p.round; p.round = 0; p.penalties = 0; });
+    state.round++;
+    save();
+    render();
+};
+
+$('editPlayers').onclick = () => showSetup(true);
+$('resetAll').onclick = () => {
+    if (!confirm('Delete all players and scores?')) return;
+    state = { players: [], round: 1, history: [] };
+    save();
+    render();
+};
+
+render();
+</script>
+</body>
+</html>
